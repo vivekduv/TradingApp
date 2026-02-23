@@ -2,8 +2,17 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: tradingapp
+  namespace: default
+  labels:
+    app: tradingapp
+    version: "1.0.0"
 spec:
   replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: tradingapp
@@ -11,16 +20,118 @@ spec:
     metadata:
       labels:
         app: tradingapp
+        version: "1.0.0"
     spec:
+      serviceAccountName: tradingapp
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
       containers:
         - name: tradingapp
           image: tradingapp:latest
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8080
+            - name: app
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
           env:
             - name: SPRING_CONFIG_LOCATION
               value: file:/config/application.yml
+            - name: SPRING_PROFILES_ACTIVE
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: SPRING_PROFILES_ACTIVE
+            - name: APP_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: APP_ENVIRONMENT
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_BOOTSTRAP_SERVERS
+            - name: KAFKA_INPUT_TOPIC
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_INPUT_TOPIC
+                  optional: true
+            - name: KAFKA_OUTPUT_TOPIC
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_OUTPUT_TOPIC
+                  optional: true
+            - name: KAFKA_GROUP_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_GROUP_ID
+                  optional: true
+            - name: KAFKA_BATCH_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_BATCH_SIZE
+                  optional: true
+            - name: KAFKA_LINGER_MS
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: KAFKA_LINGER_MS
+                  optional: true
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: tradingapp-secrets
+                  key: mongo-uri
+            - name: MONGO_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: MONGO_DATABASE
+                  optional: true
+            - name: MONGO_TRADE_COLLECTION
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: MONGO_TRADE_COLLECTION
+                  optional: true
+            - name: MONGO_DEDUPE_COLLECTION
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: MONGO_DEDUPE_COLLECTION
+                  optional: true
+            - name: FLINK_PARALLELISM
+              valueFrom:
+                configMapKeyRef:
+                  name: tradingapp-env
+                  key: FLINK_PARALLELISM
+                  optional: true
+            - name: JAVA_OPTS
+              value: "-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+ParallelRefProcEnabled"
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 2
           volumeMounts:
             - name: config
               mountPath: /config
@@ -32,7 +143,26 @@ spec:
             limits:
               cpu: "4"
               memory: "6Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
       volumes:
         - name: config
           configMap:
             name: tradingapp-config
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - tradingapp
+                topologyKey: kubernetes.io/hostname
+      terminationGracePeriodSeconds: 30

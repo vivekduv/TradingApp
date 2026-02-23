@@ -51,6 +51,11 @@ public class AppProperties  implements Serializable {
         private String inputTopic = "fix-exec-report";
         private String outputTopic = "trade-compressed";
         private String groupId = "trade-fix-consumer";
+        private int batchSize = 32;
+        private long lingerMs = 100;
+        private boolean enableAutoCommit = false;
+        private String autoCommitInterval = "PT5S";
+        private String sessionTimeout = "PT30S";
         private Map<String, String> properties = new HashMap<>();
 
         public String getBootstrapServers() {
@@ -85,6 +90,46 @@ public class AppProperties  implements Serializable {
             this.groupId = groupId;
         }
 
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public long getLingerMs() {
+            return lingerMs;
+        }
+
+        public void setLingerMs(long lingerMs) {
+            this.lingerMs = lingerMs;
+        }
+
+        public boolean isEnableAutoCommit() {
+            return enableAutoCommit;
+        }
+
+        public void setEnableAutoCommit(boolean enableAutoCommit) {
+            this.enableAutoCommit = enableAutoCommit;
+        }
+
+        public String getAutoCommitInterval() {
+            return autoCommitInterval;
+        }
+
+        public void setAutoCommitInterval(String autoCommitInterval) {
+            this.autoCommitInterval = autoCommitInterval;
+        }
+
+        public String getSessionTimeout() {
+            return sessionTimeout;
+        }
+
+        public void setSessionTimeout(String sessionTimeout) {
+            this.sessionTimeout = sessionTimeout;
+        }
+
         public Map<String, String> getProperties() {
             return properties;
         }
@@ -97,6 +142,10 @@ public class AppProperties  implements Serializable {
     public static class MappingProperties implements Serializable{
         private List<FieldMapping> fields = new ArrayList<>();
         private String fixDelimiter = "|";
+        private boolean caseInsensitive = false;
+        private boolean enableCache = true;
+        private int cacheSize = 10000;
+        private Map<String, String> defaultValues = new HashMap<>();
 
         public List<FieldMapping> getFields() {
             return fields;
@@ -112,6 +161,38 @@ public class AppProperties  implements Serializable {
 
         public void setFixDelimiter(String fixDelimiter) {
             this.fixDelimiter = fixDelimiter;
+        }
+
+        public boolean isCaseInsensitive() {
+            return caseInsensitive;
+        }
+
+        public void setCaseInsensitive(boolean caseInsensitive) {
+            this.caseInsensitive = caseInsensitive;
+        }
+
+        public boolean isEnableCache() {
+            return enableCache;
+        }
+
+        public void setEnableCache(boolean enableCache) {
+            this.enableCache = enableCache;
+        }
+
+        public int getCacheSize() {
+            return cacheSize;
+        }
+
+        public void setCacheSize(int cacheSize) {
+            this.cacheSize = cacheSize;
+        }
+
+        public Map<String, String> getDefaultValues() {
+            return defaultValues;
+        }
+
+        public void setDefaultValues(Map<String, String> defaultValues) {
+            this.defaultValues = defaultValues;
         }
 
         public static class FieldMapping implements Serializable{

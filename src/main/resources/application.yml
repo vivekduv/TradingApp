@@ -1,14 +1,37 @@
 app:
+  environment: "development"
+  applicationName: "TradingApp"
+  version: "1.0.0"
+
+  logging:
+    level: "INFO"
+    enableMetrics: true
+    enableDebugLogging: false
+    maxLogFileSize: 10485760  # 10MB
+
   kafka:
     bootstrapServers: "localhost:9092"
     inputTopic: "fix-exec-report"
     outputTopic: "trade-compressed"
     groupId: "trade-fix-consumer"
+    batchSize: 32
+    lingerMs: 100
+    enableAutoCommit: false
+    autoCommitInterval: "PT5S"
+    sessionTimeout: "PT30S"
     properties:
       acks: "all"
       compression.type: "lz4"
+      max.in.flight.requests.per.connection: "5"
+
   mapping:
     fixDelimiter: "|"
+    caseInsensitive: false
+    enableCache: true
+    cacheSize: 10000
+    defaultValues:
+      counterparty: "UNKNOWN"
+      venue: "UNKNOWN"
     fields:
       - tag: 17
         field: execId
@@ -28,6 +51,7 @@ app:
         field: quantity
       - tag: 150
         field: execType
+
   validation:
     enabled: false
     validators:
@@ -43,21 +67,70 @@ app:
       - name: quantity
         field: quantity
         min: 1
+
   dedupe:
     enabled: true
     ttl: "PT48H"
+
   aggregation:
     enabled: true
-    cron: "0 0 */2 * * *"
+    cron: "0 0 */2 * * *"  # Every 2 hours
+
   flink:
     parallelism: 8
+
   mongo:
     uri: "mongodb://mongoadmin:secret@localhost:27017/admin"
     database: "trades"
     tradeCollection: "trades"
     dedupeCollection: "trade_dedupe"
 
+  metrics:
+    enabled: true
+    metricsPort: "9090"
+    reportingInterval: "PT1M"
+    enableJvm: true
+    enableProcess: true
+
+  featureFlags:
+    enableDeduplication: true
+    enableValidation: false
+    enableAggregation: true
+    enableMetrics: true
+    customFlags:
+      useV2Mapping: false
+      enableAsyncProcessing: false
+
 spring:
   data:
     mongodb:
       uri: mongodb://mongoadmin:secret@localhost:27017/admin
+
+  application:
+    name: "TradingApp"
+
+logging:
+  level:
+    root: "INFO"
+    org.fabulous: "DEBUG"
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "health,info,metrics,configprops,env"
+      base-path: "/actuator"
+  endpoint:
+    health:
+      show-details: "always"
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+

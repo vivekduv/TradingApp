@@ -1,0 +1,69 @@
+---
+# Production environment configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tradingapp-env
+  namespace: default
+  labels:
+    app: tradingapp
+    environment: production
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  APP_ENVIRONMENT: "production"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-prod-1:9092,kafka-prod-2:9092,kafka-prod-3:9092"
+  KAFKA_INPUT_TOPIC: "fix-exec-report-prod"
+  KAFKA_OUTPUT_TOPIC: "trade-compressed-prod"
+  KAFKA_GROUP_ID: "trade-fix-consumer-prod"
+  KAFKA_BATCH_SIZE: "128"
+  KAFKA_LINGER_MS: "50"
+  MONGO_DATABASE: "trades"
+  MONGO_TRADE_COLLECTION: "trades"
+  MONGO_DEDUPE_COLLECTION: "trade_dedupe"
+  FLINK_PARALLELISM: "32"
+  LOGGING_LEVEL: "INFO"
+  ENABLE_VALIDATION: "true"
+  ENABLE_DEDUPLICATION: "true"
+  ENABLE_AGGREGATION: "true"
+  ENABLE_METRICS: "true"
+---
+# ServiceAccount for RBAC
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tradingapp
+  namespace: default
+  labels:
+    app: tradingapp
+---
+# Role for pod permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tradingapp
+  namespace: default
+spec:
+  rules:
+    - apiGroups: [""]
+      resources: ["configmaps"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: [""]
+      resources: ["secrets"]
+      verbs: ["get"]
+---
+# RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tradingapp
+  namespace: default
+spec:
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: tradingapp
+  subjects:
+    - kind: ServiceAccount
+      name: tradingapp
+      namespace: default
+

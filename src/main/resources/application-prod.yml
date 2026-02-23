@@ -1,0 +1,120 @@
+app:
+  environment: "production"
+  applicationName: "TradingApp"
+  version: "1.0.0"
+
+  logging:
+    level: "WARN"
+    enableMetrics: true
+    enableDebugLogging: false
+    maxLogFileSize: 52428800  # 50MB
+
+  kafka:
+    bootstrapServers: "${KAFKA_BOOTSTRAP_SERVERS:kafka-prod-1:9092,kafka-prod-2:9092,kafka-prod-3:9092}"
+    inputTopic: "fix-exec-report-prod"
+    outputTopic: "trade-compressed-prod"
+    groupId: "trade-fix-consumer-prod"
+    batchSize: 128
+    lingerMs: 50
+    enableAutoCommit: false
+    autoCommitInterval: "PT10S"
+    sessionTimeout: "PT1M"
+    properties:
+      acks: "all"
+      compression.type: "snappy"
+      max.in.flight.requests.per.connection: "10"
+      retries: "3"
+      retry.backoff.ms: "100"
+
+  mapping:
+    fixDelimiter: "|"
+    caseInsensitive: false
+    enableCache: true
+    cacheSize: 100000  # Larger cache for production
+    defaultValues:
+      counterparty: "UNKNOWN"
+      venue: "UNKNOWN"
+    fields:
+      - tag: 17
+        field: execId
+      - tag: 11
+        field: clOrdId
+      - tag: 41
+        field: origClOrdId
+      - tag: 55
+        field: symbol
+      - tag: 75
+        field: tradeDate
+      - tag: 64
+        field: settleDate
+      - tag: 44
+        field: price
+      - tag: 38
+        field: quantity
+      - tag: 150
+        field: execType
+
+  validation:
+    enabled: true
+    validators:
+      - name: tradeDate
+        field: tradeDate
+        format: "yyyyMMdd"
+      - name: settleDate
+        field: settleDate
+        format: "yyyyMMdd"
+      - name: price
+        field: price
+        min: 0.001
+      - name: quantity
+        field: quantity
+        min: 1
+
+  dedupe:
+    enabled: true
+    ttl: "PT72H"  # 3 days in production
+
+  aggregation:
+    enabled: true
+    cron: "0 0 * * * *"  # Every hour in production
+
+  flink:
+    parallelism: 32  # Higher parallelism for production
+
+  mongo:
+    uri: "${MONGO_URI:mongodb://mongoadmin:${MONGO_PASSWORD}@mongodb-prod-1:27017,mongodb-prod-2:27017,mongodb-prod-3:27017/admin?replicaSet=rs0&ssl=true}"
+    database: "trades"
+    tradeCollection: "trades"
+    dedupeCollection: "trade_dedupe"
+
+  metrics:
+    enabled: true
+    metricsPort: "9090"
+    reportingInterval: "PT30S"
+    enableJvm: true
+    enableProcess: true
+
+  featureFlags:
+    enableDeduplication: true
+    enableValidation: true
+    enableAggregation: true
+    enableMetrics: true
+    customFlags:
+      useV2Mapping: true
+      enableAsyncProcessing: true
+
+spring:
+  data:
+    mongodb:
+      uri: "${MONGO_URI:mongodb://mongoadmin:${MONGO_PASSWORD}@mongodb-prod-1:27017,mongodb-prod-2:27017,mongodb-prod-3:27017/admin?replicaSet=rs0&ssl=true}"
+
+  application:
+    name: "TradingApp-Prod"
+
+logging:
+  level:
+    root: "WARN"
+    org.fabulous: "INFO"
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+

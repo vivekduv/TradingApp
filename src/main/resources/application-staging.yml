@@ -1,0 +1,118 @@
+app:
+  environment: "staging"
+  applicationName: "TradingApp"
+  version: "1.0.0"
+
+  logging:
+    level: "INFO"
+    enableMetrics: true
+    enableDebugLogging: false
+    maxLogFileSize: 20971520  # 20MB
+
+  kafka:
+    bootstrapServers: "${KAFKA_BOOTSTRAP_SERVERS:kafka-staging-1:9092,kafka-staging-2:9092}"
+    inputTopic: "fix-exec-report-staging"
+    outputTopic: "trade-compressed-staging"
+    groupId: "trade-fix-consumer-staging"
+    batchSize: 64
+    lingerMs: 75
+    enableAutoCommit: false
+    autoCommitInterval: "PT7S"
+    sessionTimeout: "PT45S"
+    properties:
+      acks: "all"
+      compression.type: "lz4"
+      max.in.flight.requests.per.connection: "8"
+
+  mapping:
+    fixDelimiter: "|"
+    caseInsensitive: false
+    enableCache: true
+    cacheSize: 50000
+    defaultValues:
+      counterparty: "UNKNOWN"
+      venue: "UNKNOWN"
+    fields:
+      - tag: 17
+        field: execId
+      - tag: 11
+        field: clOrdId
+      - tag: 41
+        field: origClOrdId
+      - tag: 55
+        field: symbol
+      - tag: 75
+        field: tradeDate
+      - tag: 64
+        field: settleDate
+      - tag: 44
+        field: price
+      - tag: 38
+        field: quantity
+      - tag: 150
+        field: execType
+
+  validation:
+    enabled: true
+    validators:
+      - name: tradeDate
+        field: tradeDate
+        format: "yyyyMMdd"
+      - name: settleDate
+        field: settleDate
+        format: "yyyyMMdd"
+      - name: price
+        field: price
+        min: 0
+      - name: quantity
+        field: quantity
+        min: 1
+
+  dedupe:
+    enabled: true
+    ttl: "PT60H"
+
+  aggregation:
+    enabled: true
+    cron: "0 0 */3 * * *"  # Every 3 hours in staging
+
+  flink:
+    parallelism: 16
+
+  mongo:
+    uri: "${MONGO_URI:mongodb://mongoadmin:${MONGO_PASSWORD}@mongodb-staging:27017/admin}"
+    database: "trades"
+    tradeCollection: "trades"
+    dedupeCollection: "trade_dedupe"
+
+  metrics:
+    enabled: true
+    metricsPort: "9090"
+    reportingInterval: "PT45S"
+    enableJvm: true
+    enableProcess: true
+
+  featureFlags:
+    enableDeduplication: true
+    enableValidation: true
+    enableAggregation: true
+    enableMetrics: true
+    customFlags:
+      useV2Mapping: true
+      enableAsyncProcessing: false
+
+spring:
+  data:
+    mongodb:
+      uri: "${MONGO_URI:mongodb://mongoadmin:${MONGO_PASSWORD}@mongodb-staging:27017/admin}"
+
+  application:
+    name: "TradingApp-Staging"
+
+logging:
+  level:
+    root: "INFO"
+    org.fabulous: "INFO"
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+

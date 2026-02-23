@@ -2,19 +2,46 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: tradingapp-config
+  namespace: default
+  labels:
+    app: tradingapp
+    version: "1.0.0"
 data:
   application.yml: |
     app:
+      environment: "kubernetes"
+      applicationName: "TradingApp"
+      version: "1.0.0"
+      
+      logging:
+        level: "INFO"
+        enableMetrics: true
+        enableDebugLogging: false
+        maxLogFileSize: 52428800  # 50MB
+        
       kafka:
-        bootstrapServers: "kafka:9092"
-        inputTopic: "fix-exec-report"
-        outputTopic: "trade-compressed"
-        groupId: "trade-fix-consumer"
+        bootstrapServers: "${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}"
+        inputTopic: "${KAFKA_INPUT_TOPIC:fix-exec-report}"
+        outputTopic: "${KAFKA_OUTPUT_TOPIC:trade-compressed}"
+        groupId: "${KAFKA_GROUP_ID:trade-fix-consumer}"
+        batchSize: "${KAFKA_BATCH_SIZE:128}"
+        lingerMs: "${KAFKA_LINGER_MS:50}"
+        enableAutoCommit: false
+        autoCommitInterval: "PT10S"
+        sessionTimeout: "PT1M"
         properties:
           acks: "all"
-          compression.type: "lz4"
+          compression.type: "snappy"
+          max.in.flight.requests.per.connection: "10"
+          
       mapping:
         fixDelimiter: "|"
+        caseInsensitive: false
+        enableCache: true
+        cacheSize: 100000
+        defaultValues:
+          counterparty: "UNKNOWN"
+          venue: "UNKNOWN"
         fields:
           - tag: 17
             field: execId
@@ -34,6 +61,7 @@ data:
             field: quantity
           - tag: 150
             field: execType
+            
       validation:
         enabled: true
         validators:
@@ -45,24 +73,55 @@ data:
             format: "yyyyMMdd"
           - name: price
             field: price
-            min: 0
+            min: 0.001
           - name: quantity
             field: quantity
             min: 1
+            
       dedupe:
         enabled: true
-        ttl: "PT48H"
+        ttl: "PT72H"
+        
       aggregation:
         enabled: true
-        cron: "0 0 */2 * * *"
+        cron: "0 0 * * * *"
+        
       flink:
-        parallelism: 8
+        parallelism: "${FLINK_PARALLELISM:32}"
+        
       mongo:
-        uri: "mongodb://mongo:27017"
-        database: "trades"
-        tradeCollection: "trades"
-        dedupeCollection: "trade_dedupe"
+        uri: "${MONGO_URI:mongodb://mongo:27017}"
+        database: "${MONGO_DATABASE:trades}"
+        tradeCollection: "${MONGO_TRADE_COLLECTION:trades}"
+        dedupeCollection: "${MONGO_DEDUPE_COLLECTION:trade_dedupe}"
+        
+      metrics:
+        enabled: true
+        metricsPort: "9090"
+        reportingInterval: "PT30S"
+        enableJvm: true
+        enableProcess: true
+        
+      featureFlags:
+        enableDeduplication: true
+        enableValidation: true
+        enableAggregation: true
+        enableMetrics: true
+        customFlags:
+          useV2Mapping: true
+          enableAsyncProcessing: true
+    
     spring:
       data:
         mongodb:
-          uri: "${app.mongo.uri}"
+          uri: "${MONGO_URI:mongodb://mongo:27017}"
+          
+      application:
+        name: "TradingApp"
+        
+    logging:
+      level:
+        root: "INFO"
+        org.fabulous: "INFO"
+      pattern:
+        console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
