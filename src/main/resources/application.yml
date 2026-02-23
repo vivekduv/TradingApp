@@ -1,0 +1,63 @@
+app:
+  kafka:
+    bootstrapServers: "localhost:9092"
+    inputTopic: "fix-exec-report"
+    outputTopic: "trade-compressed"
+    groupId: "trade-fix-consumer"
+    properties:
+      acks: "all"
+      compression.type: "lz4"
+  mapping:
+    fixDelimiter: "|"
+    fields:
+      - tag: 17
+        field: execId
+      - tag: 11
+        field: clOrdId
+      - tag: 41
+        field: origClOrdId
+      - tag: 55
+        field: symbol
+      - tag: 75
+        field: tradeDate
+      - tag: 64
+        field: settleDate
+      - tag: 44
+        field: price
+      - tag: 38
+        field: quantity
+      - tag: 150
+        field: execType
+  validation:
+    enabled: false
+    validators:
+      - name: tradeDate
+        field: tradeDate
+        format: "yyyyMMdd"
+      - name: settleDate
+        field: settleDate
+        format: "yyyyMMdd"
+      - name: price
+        field: price
+        min: 0
+      - name: quantity
+        field: quantity
+        min: 1
+  dedupe:
+    enabled: true
+    ttl: "PT48H"
+  aggregation:
+    enabled: true
+    cron: "0 0 */2 * * *"
+  flink:
+    parallelism: 8
+  mongo:
+    uri: "mongodb://mongoadmin:secret@localhost:27017/admin"
+    database: "trades"
+    tradeCollection: "trades"
+    dedupeCollection: "trade_dedupe"
+
+spring:
+  data:
+    mongodb:
+      uri: mongodb://mongoadmin:secret@localhost:27017/admin
