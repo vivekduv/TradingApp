@@ -26,7 +26,7 @@ services:
       KC_DB_USERNAME: keycloak
       KC_DB_PASSWORD: keycloak
       KC_HEALTH_ENABLED: "true"
-      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME: http://192.168.0.32:8081
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin
@@ -124,30 +124,10 @@ services:
     networks:
       - secure-api
 
-  backend:
-    image: mendhak/http-https-echo:latest
-    expose:
-      - "8080"
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "require('http').get('http://127.0.0.1:8080/',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    networks:
-      - secure-api
-
   apisix-init:
     image: curlimages/curl:latest
     depends_on:
       apisix:
-        condition: service_healthy
-      backend:
         condition: service_healthy
       keycloak:
         condition: service_healthy

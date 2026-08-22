@@ -17,10 +17,10 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "http://localhost:9080/*"
+        "http://192.168.0.32:9080/*"
       ],
       "webOrigins": [
-        "http://localhost:9080"
+        "http://192.168.0.32:9080"
       ]
     },
     {
@@ -33,7 +33,7 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "redirectUris": [
-        "http://localhost:*/*"
+        "http://192.168.0.32:*/*"
       ],
       "webOrigins": [
         "*"

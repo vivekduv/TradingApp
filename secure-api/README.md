@@ -1,15 +1,48 @@
-# Keycloak-protected API through Apache APISIX
+# Keycloak-protected APIs through Apache APISIX
 
 This directory is a self-contained Docker Compose demonstration. It does not
 build, start, or reference any service from the parent TradingApp repository.
 
-The flow is:
+Two bearer-token-protected APISIX routes are created automatically:
+
+| APISIX route | Upstream |
+| --- | --- |
+| `/api/get` | `https://httpbin.org/get` |
+| `/v1/testendpoint/users` | `http://192.168.0.62:8080/v1/testendpoint/users` |
+
+The request flow is:
 
 1. A client obtains an OAuth 2.0 access token from the `demo` Keycloak realm.
 2. The client sends the token to APISIX as a bearer token.
-3. APISIX validates the token with Keycloak through the `openid-connect`
-   plugin.
-4. APISIX proxies authorized requests to the internal echo backend.
+3. APISIX validates the token with Keycloak through `openid-connect`.
+4. APISIX rewrites `/api/get` to `/get` for httpbin, or forwards the Spring
+   Boot path unchanged to `192.168.0.62:8080`.
+
+## Network addresses
+
+The Compose host is configured as `192.168.0.32`.
+
+| Service | URL |
+| --- | --- |
+| Keycloak | <http://192.168.0.32:8081> |
+| Keycloak admin | <http://192.168.0.32:8081/admin> |
+| Keycloak OIDC discovery | <http://192.168.0.32:8081/realms/demo/.well-known/openid-configuration> |
+| APISIX proxy | <http://192.168.0.32:9080> |
+| APISIX Admin API | <http://192.168.0.32:9180/apisix/admin> |
+| APISIX Dashboard | <http://192.168.0.32:9000> |
+| Spring Boot upstream | <http://192.168.0.62:8080> |
+
+If the Compose host uses a different address, update `KC_HOSTNAME` in
+`docker-compose.yml` and the redirect URIs and web origins in
+`keycloak/realm-export.json`. Run a clean restart afterward so Keycloak imports
+the updated realm.
+
+Postgres and etcd are available only on the Compose bridge network. The
+original `bitnami/etcd:latest` tag is no longer published, so the Compose file
+uses the compatible `bitnamilegacy/etcd:latest` mirror.
+
+The Spring Boot app must listen on `0.0.0.0:8080`, and its host firewall must
+allow TCP port `8080` from the APISIX host.
 
 ## Demo credentials
 
@@ -24,58 +57,52 @@ The flow is:
 
 These fixed credentials are for local demonstration only.
 
-## Service URLs
-
-| Service | URL |
-| --- | --- |
-| Keycloak | <http://localhost:8081> |
-| Keycloak OIDC discovery | <http://localhost:8081/realms/demo/.well-known/openid-configuration> |
-| APISIX proxy | <http://localhost:9080> |
-| APISIX Admin API | <http://localhost:9180/apisix/admin> |
-| APISIX Dashboard | <http://localhost:9000> |
-
-Postgres, etcd, and the echo backend are available only on the Compose bridge
-network.
-
-The original `bitnami/etcd:latest` tag is no longer published. The Compose
-file uses the compatible `bitnamilegacy/etcd:latest` mirror, preserving the
-Bitnami environment variables, healthcheck, and data path.
-
 ## Start the stack
 
 Run all commands from this directory:
 
 ```bash
+docker compose down -v
 docker compose up -d
-docker compose ps
+docker compose ps -a
 docker compose logs apisix-init
 ```
 
 The long-running services should be `Up` and healthy. `apisix-init` is a
-one-shot service and should exit with status `0` after creating route `1`.
+one-shot service and should exit with status `0` after creating routes `1` and
+`2`.
 
 ## End-to-end test
+
+Set the address used by clients:
+
+```bash
+export GATEWAY_HOST=192.168.0.32
+```
 
 Check Keycloak discovery:
 
 ```bash
 curl -f \
-  http://localhost:8081/realms/demo/.well-known/openid-configuration
+  "http://${GATEWAY_HOST}:8081/realms/demo/.well-known/openid-configuration"
 ```
 
-Check the APISIX route:
+Confirm that the APISIX route collection contains routes `1` and `2`:
 
 ```bash
 curl -f \
   -H 'X-API-KEY: secure-api-admin-key' \
-  http://localhost:9180/apisix/admin/routes
+  "http://${GATEWAY_HOST}:9180/apisix/admin/routes"
 ```
 
-A request without a token is rejected:
+Both routes reject requests without a token:
 
 ```bash
-curl -i http://localhost:9080/api/get
+curl -i "http://${GATEWAY_HOST}:9080/api/get"
+curl -i "http://${GATEWAY_HOST}:9080/v1/testendpoint/users"
 ```
+
+Both responses should be `HTTP/1.1 401 Unauthorized`.
 
 Obtain a token with the public client and test user:
 
@@ -89,125 +116,118 @@ TOKEN="$(
     --data-urlencode 'username=testuser' \
     --data-urlencode 'password=testpassword' \
     --data-urlencode 'scope=openid' \
-    http://localhost:8081/realms/demo/protocol/openid-connect/token |
+    "http://${GATEWAY_HOST}:8081/realms/demo/protocol/openid-connect/token" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
 )"
 ```
 
-Call the protected API:
+Call the public httpbin upstream through APISIX:
 
 ```bash
 curl -i \
   -H "Authorization: Bearer ${TOKEN}" \
-  http://localhost:9080/api/get
+  "http://${GATEWAY_HOST}:9080/api/get"
 ```
 
-Check the Dashboard:
+The response should be `HTTP/1.1 200 OK` with httpbin JSON showing `/get`.
+
+Call the LAN Spring Boot upstream through APISIX:
 
 ```bash
-curl -f http://localhost:9000/ >/dev/null
+curl -i \
+  -H "Authorization: Bearer ${TOKEN}" \
+  "http://${GATEWAY_HOST}:9080/v1/testendpoint/users"
 ```
 
-Open <http://localhost:9000> and sign in with `admin` / `admin`.
+The expected result is the response from the Spring Boot endpoint. A `504`
+means authentication succeeded but APISIX could not connect to
+`192.168.0.62:8080`; check the Spring binding, firewall, and routing.
 
-## Clean restart
+Open <http://192.168.0.32:9000>, sign in with `admin` / `admin`, and open the
+route list to view both routes.
 
-This removes both named data volumes, forcing Keycloak to import the realm and
-the APISIX initializer to recreate the route:
+## Automated routes and Dashboard edits
 
-```bash
-docker compose down -v
-docker compose up -d
-```
+The route initializer is the source of truth for clean starts. Dashboard edits
+are stored in etcd and take effect immediately, but `docker compose down -v`
+deletes etcd data. The next start then recreates the routes from
+`scripts/init-apisix.sh`.
 
 ## Verified results
 
-Verified on 2026-08-22 with Docker 27.4.1 and Docker Compose 2.32.1. The final
-run started from empty named volumes:
+Verified on 2026-08-22 with Docker 27.4.1 and Docker Compose 2.32.1. The run
+started from empty Postgres and etcd volumes:
 
 ```console
 $ docker compose down -v
 $ docker compose up -d
 $ docker compose ps -a
-NAME                            SERVICE            STATUS
-secure-api-apisix-1             apisix             Up (healthy)
-secure-api-apisix-dashboard-1   apisix-dashboard   Up (healthy)
-secure-api-apisix-init-1        apisix-init        Exited (0)
-secure-api-backend-1            backend            Up (healthy)
-secure-api-etcd-1               etcd               Up (healthy)
-secure-api-keycloak-1           keycloak           Up (healthy)
-secure-api-postgres-1           postgres           Up (healthy)
+apisix             Up (healthy)
+apisix-dashboard   Up (healthy)
+apisix-init        Exited (0)
+etcd               Up (healthy)
+keycloak           Up (healthy)
+postgres           Up (healthy)
 ```
 
-The services remained healthy after two minutes. The initializer completed
-successfully:
+The initializer created both protected routes:
 
 ```console
 $ docker compose logs apisix-init
 Waiting for the APISIX Admin API...
-Creating protected route 1...
+Creating protected httpbin route 1...
 Route 1 is ready.
-
-$ docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' \
-    secure-api-apisix-init-1
-exited exit=0
+Creating protected Spring Boot route 2...
+Route 2 is ready.
 ```
 
-Keycloak imported the realm and published discovery metadata:
+Keycloak discovery and the APISIX Admin API returned the configured host and
+routes:
 
 ```console
-$ curl -fsS \
-    http://localhost:8081/realms/demo/.well-known/openid-configuration
-HTTP 200
-issuer: http://localhost:8081/realms/demo
-token_endpoint: http://localhost:8081/realms/demo/protocol/openid-connect/token
+discovery: HTTP 200
+issuer: http://192.168.0.32:8081/realms/demo
+
+admin routes: HTTP 200, total: 2
+route 1: /api/get -> https://httpbin.org:443/get
+route 2: /v1/testendpoint/users -> http://192.168.0.62:8080
+openid-connect.bearer_only: true on both routes
 ```
 
-The APISIX Admin API route collection contained route `1` with the expected
-configuration:
+Both routes returned `401` without a token. The password-grant token contained
+`iss=http://192.168.0.32:8081/realms/demo`, `aud=apisix`,
+`azp=demo-client`, and `preferred_username=testuser`.
+
+The httpbin route passed end to end:
 
 ```console
-$ curl -fsS \
-    -H 'X-API-KEY: secure-api-admin-key' \
-    http://localhost:9180/apisix/admin/routes
-HTTP 200
-total: 1
-id: 1
-name: keycloak-protected-echo
-uri: /api/*
-openid-connect.bearer_only: true
-upstream: backend:8080
-```
-
-The protected endpoint rejected requests without a token:
-
-```console
-$ curl -i http://localhost:9080/api/get
-HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Bearer realm="demo"
-```
-
-The documented password-grant command returned an access token with
-`aud=apisix`, `azp=demo-client`, and `preferred_username=testuser`. Passing it
-to APISIX reached the echo backend:
-
-```console
-$ curl -i \
-    -H "Authorization: Bearer ${TOKEN}" \
+$ curl -i -H "Authorization: Bearer ${TOKEN}" \
     http://localhost:9080/api/get
 HTTP/1.1 200 OK
-
-echo body: "path": "/api/get", "method": "GET"
+httpbin response path: /get
+httpbin upstream Host: httpbin.org
 ```
 
-The Dashboard was available and its `admin` / `admin` login showed route `1`,
-`keycloak-protected-echo`, path `/api/*`, and the `openid-connect` plugin:
+The Spring route passed authentication and selected the configured upstream,
+but the private LAN host was not reachable from the verification VM:
 
 ```console
-$ curl -o /dev/null -w '%{http_code}\n' http://localhost:9000/
-200
+$ curl -i -H "Authorization: Bearer ${TOKEN}" \
+    http://localhost:9080/v1/testendpoint/users
+HTTP/1.1 504 Gateway Time-out
+
+APISIX: upstream timed out while connecting to
+http://192.168.0.62:8080/v1/testendpoint/users
+
+$ curl --max-time 5 \
+    http://192.168.0.62:8080/v1/testendpoint/users
+curl: (28) Connection timed out
 ```
 
-The realm import, route initialization, unauthenticated `401`, and
-authenticated `200` behavior were reproduced across clean
-`docker compose down -v` / `docker compose up -d` cycles.
+This distinguishes LAN reachability from authentication or route
+configuration: an invalid or missing token returned `401`, while the valid
+token reached the upstream connection attempt and returned `504`. Run the
+Spring route test on the `192.168.0.x` LAN to verify the application response.
+
+The Dashboard returned HTTP `200`; the `admin` / `admin` login showed both
+routes, their paths, and their configured plugins.
