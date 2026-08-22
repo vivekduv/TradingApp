@@ -17,10 +17,10 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "http://192.168.0.32:9080/*"
+        "http://${GATEWAY_HOST}:9080/*"
       ],
       "webOrigins": [
-        "http://192.168.0.32:9080"
+        "http://${GATEWAY_HOST}:9080"
       ]
     },
     {
@@ -33,7 +33,7 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "redirectUris": [
-        "http://192.168.0.32:*/*"
+        "http://${GATEWAY_HOST}:*/*"
       ],
       "webOrigins": [
         "*"

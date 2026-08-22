@@ -5,6 +5,20 @@ set -eu
 admin_url="http://apisix:9180/apisix/admin"
 admin_key="secure-api-admin-key"
 
+case "${SPRING_HOST}" in
+  *[!A-Za-z0-9.-]*)
+    echo "SPRING_HOST must be a hostname or IP address." >&2
+    exit 1
+    ;;
+esac
+
+case "${SPRING_PORT}" in
+  "" | *[!0-9]*)
+    echo "SPRING_PORT must be numeric." >&2
+    exit 1
+    ;;
+esac
+
 echo "Waiting for the APISIX Admin API..."
 until curl -fsS -H "X-API-KEY: ${admin_key}" "${admin_url}/routes" >/dev/null; do
   sleep 2
@@ -56,7 +70,8 @@ curl --fail-with-body -sS \
   -H "X-API-KEY: ${admin_key}" \
   -H "Content-Type: application/json" \
   "${admin_url}/routes/2" \
-  -d '{
+  --data-binary @- <<EOF
+{
     "name": "keycloak-protected-spring-users",
     "uri": "/v1/testendpoint/users",
     "plugins": {
@@ -75,10 +90,11 @@ curl --fail-with-body -sS \
       "scheme": "http",
       "pass_host": "node",
       "nodes": {
-        "192.168.0.62:8080": 1
+        "${SPRING_HOST}:${SPRING_PORT}": 1
       }
     }
-  }'
+  }
+EOF
 
 echo
 echo "Route 2 is ready."

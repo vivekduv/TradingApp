@@ -8,7 +8,7 @@ Two bearer-token-protected APISIX routes are created automatically:
 | APISIX route | Upstream |
 | --- | --- |
 | `/api/get` | `https://httpbin.org/get` |
-| `/v1/testendpoint/users` | `http://192.168.0.62:8080/v1/testendpoint/users` |
+| `/v1/testendpoint/users` | `http://${SPRING_HOST}:${SPRING_PORT}/v1/testendpoint/users` |
 
 The request flow is:
 
@@ -16,11 +16,42 @@ The request flow is:
 2. The client sends the token to APISIX as a bearer token.
 3. APISIX validates the token with Keycloak through `openid-connect`.
 4. APISIX rewrites `/api/get` to `/get` for httpbin, or forwards the Spring
-   Boot path unchanged to `192.168.0.62:8080`.
+   Boot path unchanged to the configured Spring host and port.
 
 ## Network addresses
 
-The Compose host is configured as `192.168.0.32`.
+The stack defaults to `localhost` for client-facing URLs. Configure the two
+host addresses by copying the example environment file:
+
+```bash
+cp .env.example .env
+```
+
+For the LAN addresses discussed in this example, set:
+
+```dotenv
+GATEWAY_HOST=192.168.0.32
+SPRING_HOST=192.168.0.62
+SPRING_PORT=8080
+```
+
+`GATEWAY_HOST` configures Keycloak's public issuer and the address clients use
+for Keycloak, APISIX, and Dashboard. `SPRING_HOST` and `SPRING_PORT` configure
+route `2`'s upstream. Without a `.env` file, `GATEWAY_HOST` defaults to
+`localhost`, `SPRING_HOST` defaults to `host.docker.internal`, and
+`SPRING_PORT` defaults to `8080`. The Docker host alias lets APISIX reach a
+Spring service running on the same development machine; container-local
+`localhost` would point back to APISIX itself.
+
+Run a clean restart after changing `GATEWAY_HOST` so Keycloak reimports realm
+URLs using the new value:
+
+```bash
+docker compose down -v
+docker compose up -d
+```
+
+With the LAN example above, the service URLs are:
 
 | Service | URL |
 | --- | --- |
@@ -31,11 +62,6 @@ The Compose host is configured as `192.168.0.32`.
 | APISIX Admin API | <http://192.168.0.32:9180/apisix/admin> |
 | APISIX Dashboard | <http://192.168.0.32:9000> |
 | Spring Boot upstream | <http://192.168.0.62:8080> |
-
-If the Compose host uses a different address, update `KC_HOSTNAME` in
-`docker-compose.yml` and the redirect URIs and web origins in
-`keycloak/realm-export.json`. Run a clean restart afterward so Keycloak imports
-the updated realm.
 
 Postgres and etcd are available only on the Compose bridge network. The
 original `bitnami/etcd:latest` tag is no longer published, so the Compose file
@@ -77,7 +103,7 @@ one-shot service and should exit with status `0` after creating routes `1` and
 Set the address used by clients:
 
 ```bash
-export GATEWAY_HOST=192.168.0.32
+export GATEWAY_HOST="${GATEWAY_HOST:-localhost}"
 ```
 
 Check Keycloak discovery:
@@ -141,10 +167,11 @@ curl -i \
 
 The expected result is the response from the Spring Boot endpoint. A `504`
 means authentication succeeded but APISIX could not connect to
-`192.168.0.62:8080`; check the Spring binding, firewall, and routing.
+the configured Spring host and port; check the Spring binding, firewall, and
+routing.
 
-Open <http://192.168.0.32:9000>, sign in with `admin` / `admin`, and open the
-route list to view both routes.
+Open `http://${GATEWAY_HOST}:9000`, sign in with `admin` / `admin`, and open
+the route list to view both routes.
 
 ## Automated routes and Dashboard edits
 
@@ -155,8 +182,17 @@ deletes etcd data. The next start then recreates the routes from
 
 ## Verified results
 
-Verified on 2026-08-22 with Docker 27.4.1 and Docker Compose 2.32.1. The run
-started from empty Postgres and etcd volumes:
+Verified on 2026-08-22 with Docker 27.4.1 and Docker Compose 2.32.1. No `.env`
+file was present, so the development defaults were used:
+
+```console
+GATEWAY_HOST: localhost
+KC_HOSTNAME: http://localhost:8081
+SPRING_HOST: host.docker.internal
+SPRING_PORT: 8080
+```
+
+The run started from empty Postgres and etcd volumes:
 
 ```console
 $ docker compose down -v
@@ -181,24 +217,28 @@ Creating protected Spring Boot route 2...
 Route 2 is ready.
 ```
 
-Keycloak discovery and the APISIX Admin API returned the configured host and
-routes:
+Keycloak substituted `GATEWAY_HOST` while importing the realm. The imported
+`apisix` client used `http://localhost:9080/*`, the `demo-client` used
+`http://localhost:*/*`, and no literal `${GATEWAY_HOST}` placeholder remained.
+
+Discovery and the APISIX Admin API returned the default host and routes:
 
 ```console
 discovery: HTTP 200
-issuer: http://192.168.0.32:8081/realms/demo
+issuer: http://localhost:8081/realms/demo
 
 admin routes: HTTP 200, total: 2
 route 1: /api/get -> https://httpbin.org:443/get
-route 2: /v1/testendpoint/users -> http://192.168.0.62:8080
+route 2: /v1/testendpoint/users -> http://host.docker.internal:8080
 openid-connect.bearer_only: true on both routes
 ```
 
-Both routes returned `401` without a token. The password-grant token contained
-`iss=http://192.168.0.32:8081/realms/demo`, `aud=apisix`,
+Both routes returned `401` without a token or with an invalid token, and the
+Spring mock received no unauthenticated requests. The password-grant token
+contained `iss=http://localhost:8081/realms/demo`, `aud=apisix`,
 `azp=demo-client`, and `preferred_username=testuser`.
 
-The httpbin route passed end to end:
+Both authenticated routes passed end to end:
 
 ```console
 $ curl -i -H "Authorization: Bearer ${TOKEN}" \
@@ -206,28 +246,30 @@ $ curl -i -H "Authorization: Bearer ${TOKEN}" \
 HTTP/1.1 200 OK
 httpbin response path: /get
 httpbin upstream Host: httpbin.org
-```
 
-The Spring route passed authentication and selected the configured upstream,
-but the private LAN host was not reachable from the verification VM:
-
-```console
 $ curl -i -H "Authorization: Bearer ${TOKEN}" \
     http://localhost:9080/v1/testendpoint/users
-HTTP/1.1 504 Gateway Time-out
-
-APISIX: upstream timed out while connecting to
-http://192.168.0.62:8080/v1/testendpoint/users
-
-$ curl --max-time 5 \
-    http://192.168.0.62:8080/v1/testendpoint/users
-curl: (28) Connection timed out
+HTTP/1.1 200 OK
+{"users":["alice","bob"],"served_by":"mock-spring-host"}
 ```
 
-This distinguishes LAN reachability from authentication or route
-configuration: an invalid or missing token returned `401`, while the valid
-token reached the upstream connection attempt and returned `504`. Run the
-Spring route test on the `192.168.0.x` LAN to verify the application response.
+The Spring test used a mock service on the Docker host to verify that
+`host.docker.internal` resolves through the configured `host-gateway` entry.
+The mock observed the unchanged `/v1/testendpoint/users` path and
+`Host: host.docker.internal:8080`.
+
+The LAN values also rendered correctly without starting a second stack:
+
+```console
+$ GATEWAY_HOST=192.168.0.32 \
+  SPRING_HOST=192.168.0.62 \
+  SPRING_PORT=8080 \
+  docker compose config
+KC_HOSTNAME: http://192.168.0.32:8081
+SPRING_HOST: 192.168.0.62
+SPRING_PORT: 8080
+```
 
 The Dashboard returned HTTP `200`; the `admin` / `admin` login showed both
-routes, their paths, and their configured plugins.
+routes, their paths, plugins, and the default Spring upstream. The verification
+ended with containers and named volumes removed.
