@@ -127,15 +127,39 @@ services:
     networks:
       - secure-api
 
+  sample-backend:
+    image: python:3.12-slim
+    working_dir: /app
+    command: python sample_backend.py
+    volumes:
+      - ./sample-backend:/app:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/v1/testendpoint/users', timeout=3).status == 200 else 1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - secure-api
+
   apisix-init:
     image: curlimages/curl:latest
     environment:
-      SPRING_HOST: ${SPRING_HOST:-host.docker.internal}
+      SPRING_HOST: ${SPRING_HOST:-sample-backend}
       SPRING_PORT: ${SPRING_PORT:-8080}
     depends_on:
       apisix:
         condition: service_healthy
       keycloak:
+        condition: service_healthy
+      sample-backend:
         condition: service_healthy
     volumes:
       - ./scripts/init-apisix.sh:/init-apisix.sh:ro

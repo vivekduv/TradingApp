@@ -8,7 +8,7 @@ Two bearer-token-protected APISIX routes are created automatically:
 | APISIX route | Upstream |
 | --- | --- |
 | `/api/get` | `https://httpbin.org/get` |
-| `/v1/testendpoint/users` | `http://${SPRING_HOST}:${SPRING_PORT}/v1/testendpoint/users` |
+| `/v1/testendpoint/users` | `http://${SPRING_HOST}:${SPRING_PORT}/v1/testendpoint/users` (defaults to the bundled `sample-backend` container at `http://sample-backend:8080`) |
 
 The request flow is:
 
@@ -17,6 +17,11 @@ The request flow is:
 3. APISIX validates the token with Keycloak through `openid-connect`.
 4. APISIX rewrites `/api/get` to `/get` for httpbin, or forwards the Spring
    Boot path unchanged to the configured Spring host and port.
+
+The stack bundles a small dependency-free Python backend
+(`sample-backend/sample_backend.py`) that serves
+`GET /v1/testendpoint/users` on the Compose `secure-api` network, so route `2`
+works out of the box with no external Spring Boot app.
 
 ## Network addresses
 
@@ -38,10 +43,14 @@ SPRING_PORT=8080
 `GATEWAY_HOST` configures Keycloak's public issuer and the address clients use
 for Keycloak, APISIX, and Dashboard. `SPRING_HOST` and `SPRING_PORT` configure
 route `2`'s upstream. Without a `.env` file, `GATEWAY_HOST` defaults to
-`localhost`, `SPRING_HOST` defaults to `host.docker.internal`, and
-`SPRING_PORT` defaults to `8080`. The Docker host alias lets APISIX reach a
-Spring service running on the same development machine; container-local
-`localhost` would point back to APISIX itself.
+`localhost`, `SPRING_HOST` defaults to `sample-backend`, and `SPRING_PORT`
+defaults to `8080`, which routes to the bundled sample backend container.
+
+To use a real Spring Boot app instead, override `SPRING_HOST` and
+`SPRING_PORT` in `.env` with a LAN host or IP (for example
+`SPRING_HOST=192.168.0.62`), or with `host.docker.internal` for a Spring
+service running on the same development machine; container-local `localhost`
+would point back to APISIX itself.
 
 Run a clean restart after changing `GATEWAY_HOST` so Keycloak reimports realm
 URLs using the new value:
@@ -61,14 +70,17 @@ With the LAN example above, the service URLs are:
 | APISIX proxy | <http://192.168.0.32:9080> |
 | APISIX Admin API | <http://192.168.0.32:9180/apisix/admin> |
 | APISIX Dashboard | <http://192.168.0.32:9000> |
-| Spring Boot upstream | <http://192.168.0.62:8080> |
+| Spring Boot upstream (override) | <http://192.168.0.62:8080> |
 
-Postgres and etcd are available only on the Compose bridge network. The
+Postgres, etcd, and `sample-backend` are available only on the Compose bridge
+network named `secure-api`. The
 original `bitnami/etcd:latest` tag is no longer published, so the Compose file
 uses the compatible `bitnamilegacy/etcd:latest` mirror.
 
-The Spring Boot app must listen on `0.0.0.0:8080`, and its host firewall must
-allow TCP port `8080` from the APISIX host.
+When an external Spring Boot app is used instead of the bundled backend, it
+must listen on `0.0.0.0:8080`, and its host firewall must allow TCP port `8080`
+from the APISIX host. No such setup is needed for the default in-network
+`sample-backend`.
 
 ## Demo credentials
 
@@ -157,18 +169,25 @@ curl -i \
 
 The response should be `HTTP/1.1 200 OK` with httpbin JSON showing `/get`.
 
-Call the LAN Spring Boot upstream through APISIX:
+Call the route `2` upstream through APISIX:
 
 ```bash
 curl -i \
   -H "Authorization: Bearer ${TOKEN}" \
-  "http://${GATEWAY_HOST}:9080/v1/testendpoint/users"
+  http://localhost:9080/v1/testendpoint/users
 ```
 
-The expected result is the response from the Spring Boot endpoint. A `504`
-means authentication succeeded but APISIX could not connect to
-the configured Spring host and port; check the Spring binding, firewall, and
-routing.
+With the defaults, this returns `HTTP/1.1 200 OK` and the sample JSON from the
+bundled backend:
+
+```json
+{"users": ["alice", "bob"], "served_by": "sample-backend"}
+```
+
+When `SPRING_HOST`/`SPRING_PORT` are overridden, the expected result is the
+response from that Spring Boot endpoint. A `504` means authentication
+succeeded but APISIX could not connect to the configured Spring host and port;
+check the Spring binding, firewall, and routing.
 
 Open `http://${GATEWAY_HOST}:9000`, sign in with `admin` / `admin`, and open
 the route list to view both routes.
